@@ -3,6 +3,8 @@ package com.nova.app
 import android.content.Context
 import android.webkit.JavascriptInterface
 import com.nova.app.plugins.*
+import com.nova.app.data.BgPolicyStore
+import org.json.JSONArray
 import org.json.JSONObject
 
 class JsBridge(private val context: Context) {
@@ -34,4 +36,37 @@ class JsBridge(private val context: Context) {
         JSONObject().put("ok", true).put("active", false).toString()
     @JavascriptInterface fun isVpnActive(): String =
         JSONObject().put("ok", true).put("active", false).toString()
+
+    @JavascriptInterface fun getPolicy(): String = result {
+        JSONObject()
+            .put("ok", true)
+            .put("policy", JSONObject(BgPolicyStore.getPolicyJson(context)))
+    }
+
+    @JavascriptInterface fun setPolicy(json: String): String = result {
+        if (!BgPolicyStore.setPolicyJson(context, json)) {
+            throw IllegalArgumentException("Invalid policy JSON or policy values.")
+        }
+        JSONObject().put("ok", true)
+    }
+
+    @JavascriptInterface fun patchPolicy(json: String): String = result {
+        if (!BgPolicyStore.patchPolicyJson(context, json)) {
+            throw IllegalArgumentException("Invalid policy patch JSON or policy values.")
+        }
+        JSONObject().put("ok", true)
+    }
+
+    @JavascriptInterface fun getGuardLog(): String = result {
+        JSONObject()
+            .put("ok", true)
+            .put("items", JSONArray(BgPolicyStore.getLogJson(context)))
+    }
+
+    @JavascriptInterface fun clearGuardLog(): String = result {
+        if (!BgPolicyStore.clearLog(context)) {
+            throw IllegalStateException("Could not clear guard log.")
+        }
+        JSONObject().put("ok", true)
+    }
 }
