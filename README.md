@@ -3,7 +3,7 @@
 This repository contains the independent Kotlin/Android wrapper for the NOVA web app.
 
 ## Build
-GitHub Actions builds a debug APK on every push to `main`, and can also be started manually from the Actions tab. The workflow uses Gradle 8.7 and Java 17.
+APK builds are manual only from the Actions tab. Commits and source-code changes do not automatically build an APK while development continues. The workflow uses Gradle 8.7 and Java 17.
 
 ## Configure the NOVA web app URL
 The app loads the HTTPS URL supplied through the Gradle project property `NOVA_START_URL`.
