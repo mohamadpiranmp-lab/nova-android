@@ -13,6 +13,11 @@ android {
         targetSdk 34
         versionCode 1
         versionName '1.0'
+        buildConfigField "String", "NOVA_START_URL", "\"${project.findProperty('NOVA_START_URL') ?: 'https://example.com'}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     compileOptions {
