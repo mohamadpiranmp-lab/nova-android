@@ -1,9 +1,13 @@
 package com.nova.app
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.SslErrorHandler
 import android.net.http.SslError
 import android.webkit.WebChromeClient
@@ -16,6 +20,8 @@ import androidx.appcompat.app.AppCompatActivity
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var showingStatusPage = false
+    private val trustedHost: String?
+        get() = Uri.parse(BuildConfig.NOVA_START_URL.trim()).host?.lowercase()
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,11 +41,55 @@ class MainActivity : AppCompatActivity() {
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         webView.addJavascriptInterface(JsBridge(this), "NovaNative")
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                Log.d("NOVA", "${message.messageLevel()} ${message.sourceId()}:${message.lineNumber()} — ${message.message()}")
+                return true
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val uri = request.url
+                val scheme = uri.scheme?.lowercase()
+                if (scheme == "https" && uri.host?.lowercase() == trustedHost) return false
+
+                if (scheme == "tel" || scheme == "mailto" || scheme == "sms") {
+                    return try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        true
+                    } catch (_: ActivityNotFoundException) {
+                        true
+                    }
+                }
+
+                // Keep the JavaScript bridge isolated to the configured NOVA origin.
+                // Other HTTPS origins are opened outside this WebView, without the bridge.
+                if (scheme == "https") {
+                    return try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        true
+                    } catch (_: ActivityNotFoundException) {
+                        true
+                    }
+                }
+                return true
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 showingStatusPage = false
                 super.onPageStarted(view, url, favicon)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (view != null && url != null && Uri.parse(url).host?.lowercase() == trustedHost) {
+                    try {
+                        val script = assets.open("nova-native-diag.js").bufferedReader().use { it.readText() }
+                        view.evaluateJavascript(script, null)
+                    } catch (error: Exception) {
+                        Log.w("NOVA", "Native diagnostic asset unavailable", error)
+                    }
+                }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
