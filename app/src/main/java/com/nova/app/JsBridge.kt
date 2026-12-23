@@ -69,4 +69,22 @@ class JsBridge(private val context: Context) {
         }
         JSONObject().put("ok", true)
     }
+
+
+    // Internal data-volume capacity. This is device storage, not this app's quota.
+    @JavascriptInterface fun getStorageInfo(): String = result {
+        val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+        val totalBytes = stat.blockSizeLong * stat.blockCountLong
+        val availableBytes = stat.blockSizeLong * stat.availableBlocksLong
+        val usedBytes = (totalBytes - availableBytes).coerceAtLeast(0L)
+        JSONObject()
+            .put("ok", true)
+            .put("totalBytes", totalBytes)
+            .put("availableBytes", availableBytes)
+            .put("usedBytes", usedBytes)
+            .put("totalMB", totalBytes / 1048576.0)
+            .put("availMB", availableBytes / 1048576.0)
+            .put("usedMB", usedBytes / 1048576.0)
+            .put("percent", if (totalBytes > 0L) usedBytes.toDouble() / totalBytes * 100.0 else 0.0)
+    }
 }
