@@ -41,7 +41,7 @@
     });
 
     const readOnlyMethods = [
-      "getBattery", "getDeviceInfo", "getMemoryInfo", "getWifiInfo",
+      "getBattery", "getDeviceInfo", "getMemoryInfo", "getStorageInfo", "getWifiInfo",
       "getPermissions", "isRooted", "hasUsagePermission",
       "getTrafficStats", "getInstalledApps", "isVpnActive",
       "getPolicy", "getGuardLog"
