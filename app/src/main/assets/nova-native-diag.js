@@ -27,7 +27,7 @@
     }
 
     const expectedMethods = [
-      "getBattery", "getDeviceInfo", "getMemoryInfo", "getWifiInfo",
+      "getBattery", "getDeviceInfo", "getMemoryInfo", "getStorageInfo", "getWifiInfo",
       "getPermissions", "isRooted", "hasUsagePermission", "openUsageSettings",
       "getUsageStats", "getTrafficStats", "getInstalledApps", "clearAppCache",
       "startVpnBlock", "stopVpnBlock", "isVpnActive", "getPolicy",
