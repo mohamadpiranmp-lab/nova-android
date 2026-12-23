@@ -94,9 +94,7 @@
       add("schema:getPolicy", missing.length === 0 ? "passed" : "failed",
         missing.length === 0 ? "all 9 BgPolicyStore keys present" :
           "missing keys: " + missing.join(", "));
-      add("contract:getPolicy.enabled_default_false",
-        policyResult.policy.enabled === false ? "passed" : "warnings",
-        "enabled=" + policyResult.policy.enabled);
+      // enabled is user-configurable; runtime diagnostics must not assume it is still false.
     } else {
       add("schema:getPolicy", "failed", "getPolicy did not return {ok:true, policy:{...}}");
     }
