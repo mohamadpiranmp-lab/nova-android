@@ -24,7 +24,7 @@ Implemented capabilities include battery/device/memory/storage information, netw
 - The VPN uses Android's per-app **allow-list** mode: only package names explicitly selected in the blacklist are routed into the local TUN interface; packets are discarded and not forwarded. Apps outside that list bypass this VPN.
 - IPv4 and IPv6 default routes are installed inside the per-app VPN. This is a discard-only filter, not a general VPN, proxy, packet forwarder, firewall for the whole device, or DNS inspection service.
 - A persistent foreground-service notification is used. Android 13+ notification permission is requested when the user starts the VPN from the app.
-- Boot restoration and WorkManager reconciliation are best-effort. Android 12+ background foreground-service restrictions, user consent, force-stop, Doze, and device-manufacturer policies can prevent automatic restart.
+- Boot restoration and WorkManager reconciliation are best-effort. Android 12+ background foreground-service restrictions, user consent, force-stop, Doze, and device-manufacturer policies can prevent automatic restart. An explicit Stop action is persisted and prevents periodic work or boot restoration from silently restarting the VPN; the user must press Start again.
 - TCP connections for blocked apps may take time to time out because NOVA discards packets rather than injecting TCP resets.
 - The whitelist, sleep window, battery threshold, data budget, and strict-until fields are stored; only the blacklist-based VPN filtering is enforced in this version. Other conditions are telemetry only.
 - Android can revoke VPN consent, and another VPN cannot be active concurrently with NOVA's VPN.
