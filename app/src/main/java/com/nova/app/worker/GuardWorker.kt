@@ -62,6 +62,11 @@ class GuardWorker(appContext: Context, params: WorkerParameters) : Worker(appCon
             return
         }
 
+        if (NovaVpnService.isManuallyStopped(context)) {
+            BgPolicyStore.appendLog(context, "guard_vpn_skipped_manual_stop")
+            return
+        }
+
         if (VpnService.prepare(context) != null) {
             BgPolicyStore.appendLog(context, "guard_vpn_needs_user_consent")
             return
