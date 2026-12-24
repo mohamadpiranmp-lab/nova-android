@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -19,9 +18,11 @@ import java.io.FileInputStream
 import java.io.IOException
 
 /**
- * Local discard-only VPN for packages in BgPolicyStore.blacklist.
- * All other visible installed packages are explicitly excluded from the VPN.
- * Requires prior VpnService.prepare() consent and a foreground notification.
+ * Local discard-only per-app VPN for packages in BgPolicyStore.blacklist.
+ * The VPN allow-list contains only the selected blacklist packages; every
+ * other app (including newly installed or package-manager-hidden apps) stays
+ * outside this VPN. Requires prior VpnService.prepare() consent and a
+ * foreground notification.
  */
 class NovaVpnService : VpnService() {
 
@@ -103,44 +104,38 @@ class NovaVpnService : VpnService() {
                 return
             }
 
-            // Fail safely if package enumeration is unavailable. A partial
-            // bypass list could otherwise block unrelated applications.
-            val installed = try {
-                packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                    .map { it.packageName }
-                    .toSet()
-            } catch (error: Exception) {
-                log("vpn_package_enumeration_failed", error.message)
-                throw IllegalStateException("Cannot safely enumerate installed applications", error)
-            }
-
-            val activeBlacklist = blacklist.intersect(installed)
-            if (activeBlacklist.isEmpty()) {
-                log("vpn_start_skipped_no_installed_blacklist_packages")
-                stopVpn()
-                return
-            }
-
+            // Use an allow-list rather than enumerating every installed app.
+            // Only selected blacklist packages enter this VPN. Unlisted, hidden,
+            // newly installed and system packages remain outside it by default.
             val builder = Builder()
                 .setSession("NOVA Background Guard")
                 .setMtu(1500)
                 .addAddress("10.1.10.1", 32)
                 .addRoute("0.0.0.0", 0)
-                // Route IPv6 too, or blacklisted apps may bypass the IPv4 tunnel.
+                // Route IPv6 too, or selected apps may bypass the IPv4 tunnel.
                 .addAddress("fd00:1:fd00:1::1", 128)
                 .addRoute("::", 0)
                 .addDnsServer("10.1.10.2")
 
-            var disallowedCount = 0
-            try {
-                for (pkg in installed) {
-                    if (pkg == packageName || pkg in activeBlacklist) continue
-                    builder.addDisallowedApplication(pkg)
-                    disallowedCount++
+            var allowedCount = 0
+            var missingCount = 0
+            for (pkg in blacklist) {
+                try {
+                    packageManager.getApplicationInfo(pkg, 0)
+                    builder.addAllowedApplication(pkg)
+                    allowedCount++
+                } catch (_: PackageManager.NameNotFoundException) {
+                    missingCount++
+                } catch (error: Exception) {
+                    log("vpn_allowlist_configuration_failed", error.message)
+                    throw IllegalStateException("Cannot safely configure VPN app allow-list", error)
                 }
-            } catch (error: Exception) {
-                log("vpn_exclusion_configuration_failed", error.message)
-                throw IllegalStateException("Cannot safely configure app exclusions", error)
+            }
+
+            if (allowedCount == 0) {
+                log("vpn_start_skipped_no_installed_blacklist_packages")
+                stopVpn()
+                return
             }
 
             val established = builder.establish()
@@ -157,8 +152,8 @@ class NovaVpnService : VpnService() {
 
             log(
                 "vpn_established",
-                "blacklist=" + activeBlacklist.size + ";disallowed=" + disallowedCount +
-                    ";ipv4=true;ipv6=true"
+                "blacklist=" + allowedCount + ";missing=" + missingCount +
+                    ";routing=allowlist;ipv4=true;ipv6=true"
             )
             Log.i(TAG, "VPN established")
         } catch (error: Exception) {
