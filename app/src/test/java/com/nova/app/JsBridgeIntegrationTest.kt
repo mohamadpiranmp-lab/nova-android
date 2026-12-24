@@ -64,7 +64,7 @@ class JsBridgeIntegrationTest {
         assertFalse(disabled.getBoolean("ok"))
         assertEquals("policy_disabled", disabled.getString("error"))
 
-        assertTrue(JSONObject(bridge.setPolicy(JSONObject().put("enabled", true).toString())).getBoolean("ok"))
+        assertTrue(JSONObject(bridge.setPolicy(JSONObject().put("enabled", true).put("batteryMin", 0).toString())).getBoolean("ok"))
         val empty = JSONObject(bridge.startVpnBlock())
         assertFalse(empty.getBoolean("ok"))
         assertEquals("empty_blacklist", empty.getString("error"))
