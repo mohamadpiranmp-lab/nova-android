@@ -18,6 +18,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
+// Use a plain Application so NovaApp's periodic WorkManager startup is not part of unit tests.
 class JsBridgeIntegrationTest {
 
     private lateinit var context: Context
