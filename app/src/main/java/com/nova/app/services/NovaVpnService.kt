@@ -80,6 +80,14 @@ class NovaVpnService : VpnService() {
 
     private fun startVpn() {
         if (isRunning) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            log("vpn_start_blocked_notification_permission")
+            stopSelf()
+            return
+        }
         try {
             // Enter foreground immediately to meet the foreground-service deadline.
             startForegroundCompat()
