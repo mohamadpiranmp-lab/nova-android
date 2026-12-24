@@ -30,7 +30,7 @@
       "getBattery", "getDeviceInfo", "getMemoryInfo", "getStorageInfo", "getWifiInfo",
       "getPermissions", "isRooted", "hasUsagePermission", "openUsageSettings",
       "getUsageStats", "getTrafficStats", "getInstalledApps", "clearAppCache",
-      "startVpnBlock", "stopVpnBlock", "isVpnActive", "getPolicy",
+      "startVpnBlock", "requestVpnConsent", "stopVpnBlock", "isVpnActive", "getPolicy",
       "setPolicy", "patchPolicy", "getGuardLog", "clearGuardLog"
     ];
 
