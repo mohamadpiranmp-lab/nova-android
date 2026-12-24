@@ -1,0 +1,285 @@
+package com.nova.app.services
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.nova.app.MainActivity
+import com.nova.app.data.BgPolicyStore
+import org.json.JSONObject
+import java.io.FileInputStream
+import java.io.IOException
+
+/**
+ * Local discard-only VPN for packages in BgPolicyStore.blacklist.
+ * All other visible installed packages are explicitly excluded from the VPN.
+ * Requires prior VpnService.prepare() consent and a foreground notification.
+ */
+class NovaVpnService : VpnService() {
+
+    companion object {
+        private const val TAG = "NovaVpn"
+        private const val NOTIFICATION_ID = 1001
+        private const val CHANNEL_ID = "nova_vpn_guard"
+        private const val ACTION_START = "com.nova.app.action.VPN_START"
+        private const val ACTION_STOP = "com.nova.app.action.VPN_STOP"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        fun start(context: Context) {
+            val intent = Intent(context, NovaVpnService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        fun stop(context: Context) {
+            context.startService(Intent(context, NovaVpnService::class.java).setAction(ACTION_STOP))
+        }
+    }
+
+    @Volatile private var stopping = false
+    private var tun: ParcelFileDescriptor? = null
+    private var drainThread: Thread? = null
+    private var foregroundStarted = false
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopVpn()
+                return START_NOT_STICKY
+            }
+            ACTION_START, null -> {
+                val policy = JSONObject(BgPolicyStore.getPolicyJson(this))
+                if (policy.optBoolean("enabled", false) &&
+                    (policy.optJSONArray("blacklist")?.length() ?: 0) > 0
+                ) {
+                    startVpn()
+                    return START_STICKY
+                }
+                log("vpn_start_skipped_policy_disabled_or_empty")
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            else -> return START_NOT_STICKY
+        }
+    }
+
+    private fun startVpn() {
+        if (isRunning) return
+        try {
+            // Enter foreground immediately to meet the foreground-service deadline.
+            startForegroundCompat()
+
+            val policy = JSONObject(BgPolicyStore.getPolicyJson(this))
+            if (!policy.optBoolean("enabled", false)) {
+                log("vpn_start_skipped_policy_disabled")
+                stopVpn()
+                return
+            }
+
+            val requested = policy.optJSONArray("blacklist")
+            val blacklist = LinkedHashSet<String>()
+            if (requested != null) {
+                for (i in 0 until requested.length()) {
+                    val pkg = requested.optString(i, "")
+                    if (pkg.isNotBlank() && pkg != packageName) blacklist.add(pkg)
+                }
+            }
+            if (blacklist.isEmpty()) {
+                log("vpn_start_skipped_empty_blacklist")
+                stopVpn()
+                return
+            }
+
+            // Fail safely if package enumeration is unavailable. A partial
+            // bypass list could otherwise block unrelated applications.
+            val installed = try {
+                packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+                    .map { it.packageName }
+                    .toSet()
+            } catch (error: Exception) {
+                log("vpn_package_enumeration_failed", error.message)
+                throw IllegalStateException("Cannot safely enumerate installed applications", error)
+            }
+
+            val activeBlacklist = blacklist.intersect(installed)
+            if (activeBlacklist.isEmpty()) {
+                log("vpn_start_skipped_no_installed_blacklist_packages")
+                stopVpn()
+                return
+            }
+
+            val builder = Builder()
+                .setSession("NOVA Background Guard")
+                .setMtu(1500)
+                .addAddress("10.1.10.1", 32)
+                .addRoute("0.0.0.0", 0)
+                // Route IPv6 too, or blacklisted apps may bypass the IPv4 tunnel.
+                .addAddress("fd00:1:fd00:1::1", 128)
+                .addRoute("::", 0)
+                .addDnsServer("10.1.10.2")
+
+            var disallowedCount = 0
+            try {
+                for (pkg in installed) {
+                    if (pkg == packageName || pkg in activeBlacklist) continue
+                    builder.addDisallowedApplication(pkg)
+                    disallowedCount++
+                }
+            } catch (error: Exception) {
+                log("vpn_exclusion_configuration_failed", error.message)
+                throw IllegalStateException("Cannot safely configure app exclusions", error)
+            }
+
+            val established = builder.establish()
+            if (established == null) {
+                log("vpn_establish_returned_null")
+                stopVpn()
+                return
+            }
+
+            tun = established
+            stopping = false
+            isRunning = true
+            drainThread = Thread({ drainTun(established) }, "NovaVpnDrain").also { it.start() }
+
+            log(
+                "vpn_established",
+                "blacklist=" + activeBlacklist.size + ";disallowed=" + disallowedCount +
+                    ";ipv4=true;ipv6=true"
+            )
+            Log.i(TAG, "VPN established")
+        } catch (error: Exception) {
+            Log.e(TAG, "VPN start failed", error)
+            log("vpn_start_failed", error.message ?: error.javaClass.simpleName)
+            stopVpn()
+        }
+    }
+
+    private fun drainTun(descriptor: ParcelFileDescriptor) {
+        try {
+            FileInputStream(descriptor.fileDescriptor).use { input ->
+                val buffer = ByteArray(32767)
+                while (!stopping) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    // Deliberately discard every packet; this is not a forwarder.
+                }
+            }
+        } catch (error: IOException) {
+            if (!stopping) Log.w(TAG, "TUN read ended", error)
+        } catch (error: Exception) {
+            if (!stopping) Log.e(TAG, "Unexpected TUN drain error", error)
+        }
+    }
+
+    private fun stopVpn() {
+        stopping = true
+        isRunning = false
+        // Closing the descriptor first unblocks the drain thread's blocking read.
+        try { tun?.close() } catch (_: Exception) {}
+        tun = null
+        try { drainThread?.join(1200) } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        drainThread = null
+
+        if (foregroundStarted) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
+                else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Exception) {}
+            foregroundStarted = false
+        }
+        stopSelf()
+    }
+
+    override fun onRevoke() {
+        Log.i(TAG, "VPN permission revoked")
+        log("vpn_revoked")
+        stopVpn()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        stopping = true
+        isRunning = false
+        try { tun?.close() } catch (_: Exception) {}
+        tun = null
+        try { drainThread?.join(1200) } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        drainThread = null
+        if (foregroundStarted) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
+                else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Exception) {}
+            foregroundStarted = false
+        }
+        super.onDestroy()
+    }
+
+    private fun startForegroundCompat() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "NOVA Background Guard", NotificationManager.IMPORTANCE_LOW)
+                    .apply {
+                        description = "Persistent notification while app blocking is active"
+                        setShowBadge(false)
+                    }
+            )
+        }
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val pendingIntent = PendingIntent.getActivity(this, NOTIFICATION_ID, launchIntent, pendingFlags)
+
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("NOVA Guard")
+            .setContentText("فیلتر ترافیک برنامه‌های مسدودشده فعال است")
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        foregroundStarted = true
+    }
+
+    private fun log(event: String, message: String? = null) {
+        val details = JSONObject()
+        if (!message.isNullOrBlank()) details.put("message", message.take(500))
+        BgPolicyStore.appendLog(this, event, details)
+    }
+}
