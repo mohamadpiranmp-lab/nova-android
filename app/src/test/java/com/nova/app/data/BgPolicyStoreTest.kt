@@ -1,5 +1,6 @@
 package com.nova.app.data
 
+import android.app.Application
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,7 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = Application::class, sdk = [34])
 class BgPolicyStoreTest {
 
     private lateinit var context: Context
