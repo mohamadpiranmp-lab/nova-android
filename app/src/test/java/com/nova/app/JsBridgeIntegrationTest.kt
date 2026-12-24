@@ -1,5 +1,6 @@
 package com.nova.app
 
+import android.app.Application
 import android.content.Context
 import com.nova.app.data.BgPolicyStore
 import com.nova.app.services.NovaVpnService
@@ -16,7 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = Application::class, sdk = [34])
 class JsBridgeIntegrationTest {
 
     private lateinit var context: Context
