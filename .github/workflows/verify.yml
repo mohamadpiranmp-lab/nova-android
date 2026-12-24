@@ -36,5 +36,5 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Compile Android Kotlin sources (no APK)
-        run: gradle --no-daemon compileDebugKotlin
+      - name: Run Android unit tests and merge manifest (no APK)
+        run: gradle --no-daemon :app:testDebugUnitTest :app:processDebugManifest
