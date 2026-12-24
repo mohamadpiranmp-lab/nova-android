@@ -20,8 +20,19 @@ import androidx.appcompat.app.AppCompatActivity
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var showingStatusPage = false
-    private val trustedHost: String?
-        get() = Uri.parse(BuildConfig.NOVA_START_URL.trim()).host?.lowercase()
+    private val trustedUri: Uri?
+        get() = Uri.parse(BuildConfig.NOVA_START_URL.trim()).takeIf {
+            it.scheme.equals("https", ignoreCase = true) && !it.host.isNullOrBlank()
+        }
+
+    private fun isTrustedOrigin(uri: Uri): Boolean {
+        val configured = trustedUri ?: return false
+        val actualPort = if (uri.port == -1) 443 else uri.port
+        val configuredPort = if (configured.port == -1) 443 else configured.port
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(configured.host, ignoreCase = true) &&
+            actualPort == configuredPort
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +48,9 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             loadsImagesAutomatically = true
             javaScriptCanOpenWindowsAutomatically = false
+            allowUniversalAccessFromFileURLs = false
+            allowFileAccessFromFileURLs = false
+            if (android.os.Build.VERSION.SDK_INT >= 26) safeBrowsingEnabled = true
         }
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -51,7 +65,7 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val scheme = uri.scheme?.lowercase()
-                if (scheme == "https" && uri.host?.lowercase() == trustedHost) return false
+                if (isTrustedOrigin(uri)) return false
 
                 if (scheme == "tel" || scheme == "mailto" || scheme == "sms") {
                     return try {
@@ -82,7 +96,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (view != null && url != null && Uri.parse(url).host?.lowercase() == trustedHost) {
+                if (view != null && url != null && isTrustedOrigin(Uri.parse(url))) {
                     try {
                         val script = assets.open("nova-native-diag.js").bufferedReader().use { it.readText() }
                         view.evaluateJavascript(script, null)
