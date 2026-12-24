@@ -31,6 +31,10 @@ class JsBridgeIntegrationTest {
             .edit()
             .clear()
             .commit()
+        context.getSharedPreferences("nova_vpn_runtime", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
         bridge = JsBridge(context)
     }
 
@@ -79,6 +83,12 @@ class JsBridgeIntegrationTest {
         assertTrue(NovaVpnService.isManuallyStopped(context))
 
         NovaVpnService.clearManualStop(context)
+        assertFalse(NovaVpnService.isManuallyStopped(context))
+    }
+
+    @Test
+    fun policyDrivenStopDoesNotSetTheManualStopLatch() {
+        NovaVpnService.stopForPolicy(context)
         assertFalse(NovaVpnService.isManuallyStopped(context))
     }
 
