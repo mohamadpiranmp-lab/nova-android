@@ -1,0 +1,36 @@
+name: Verify Android Native Sources
+
+on:
+  push:
+    paths:
+      - "app/src/main/**"
+      - "app/build.gradle"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle/**"
+      - ".github/workflows/verify-native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Compile Kotlin and merge Android manifest (no APK)
+        run: gradle --no-daemon :app:compileDebugKotlin :app:processDebugManifest
