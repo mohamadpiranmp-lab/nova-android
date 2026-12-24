@@ -2,6 +2,7 @@ package com.nova.app
 
 import android.content.Context
 import com.nova.app.data.BgPolicyStore
+import com.nova.app.services.NovaVpnService
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -68,6 +69,15 @@ class JsBridgeIntegrationTest {
         val permission = JSONObject(bridge.hasNotificationPermission())
         assertTrue(permission.getBoolean("ok"))
         assertTrue(permission.has("granted"))
+    }
+
+    @Test
+    fun explicitVpnStopPersistsUntilAUserStartClearsIt() {
+        NovaVpnService.stop(context)
+        assertTrue(NovaVpnService.isManuallyStopped(context))
+
+        NovaVpnService.clearManualStop(context)
+        assertFalse(NovaVpnService.isManuallyStopped(context))
     }
 
     @Test
