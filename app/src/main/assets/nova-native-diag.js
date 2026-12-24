@@ -30,7 +30,8 @@
       "getBattery", "getDeviceInfo", "getMemoryInfo", "getStorageInfo", "getWifiInfo",
       "getPermissions", "isRooted", "hasUsagePermission", "openUsageSettings",
       "getUsageStats", "getTrafficStats", "getInstalledApps", "clearAppCache",
-      "startVpnBlock", "requestVpnConsent", "stopVpnBlock", "isVpnActive", "getPolicy",
+      "startVpnBlock", "requestVpnConsent", "stopVpnBlock", "isVpnActive",
+      "hasNotificationPermission", "requestNotificationPermission", "getPolicy",
       "setPolicy", "patchPolicy", "getGuardLog", "clearGuardLog"
     ];
 
@@ -42,7 +43,7 @@
 
     const readOnlyMethods = [
       "getBattery", "getDeviceInfo", "getMemoryInfo", "getStorageInfo", "getWifiInfo",
-      "getPermissions", "isRooted", "hasUsagePermission",
+      "getPermissions", "isRooted", "hasUsagePermission", "hasNotificationPermission",
       "getTrafficStats", "getInstalledApps", "isVpnActive",
       "getPolicy", "getGuardLog"
     ];
