@@ -43,7 +43,9 @@ class NovaVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, NovaVpnService::class.java).setAction(ACTION_STOP))
+            // stopService is allowed from background contexts; starting a new
+            // service merely to deliver a stop command can be rejected on O+.
+            context.stopService(Intent(context, NovaVpnService::class.java))
         }
     }
 
@@ -215,6 +217,7 @@ class NovaVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        log("vpn_service_destroyed")
         stopping = true
         isRunning = false
         try { tun?.close() } catch (_: Exception) {}
