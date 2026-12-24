@@ -1,10 +1,14 @@
 package com.nova.app
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.webkit.JavascriptInterface
+import androidx.core.app.ActivityCompat
 import com.nova.app.plugins.*
 import com.nova.app.data.BgPolicyStore
 import com.nova.app.services.NovaVpnService
@@ -12,6 +16,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class JsBridge(private val context: Context) {
+    companion object {
+        private const val REQUEST_NOTIFICATION_PERMISSION = 6012
+    }
+
     private var pendingVpnConsent: Intent? = null
     private fun result(block: () -> JSONObject): String = try {
         block().toString()
@@ -34,6 +42,40 @@ class JsBridge(private val context: Context) {
         JSONObject().put("ok", false).put("supported", false)
             .put("message", "Android does not allow ordinary apps to clear another app's cache.")
             .put("packageName", packageName).toString()
+    @JavascriptInterface
+    fun hasNotificationPermission(): String = result {
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        JSONObject().put("ok", true).put("granted", granted)
+    }
+
+    /** Requests Android 13+ notification permission from the foreground activity. */
+    @JavascriptInterface
+    fun requestNotificationPermission(): String {
+        return try {
+            if (Build.VERSION.SDK_INT < 33 ||
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return JSONObject().put("ok", true).put("granted", true).toString()
+            }
+            val activity = context as? Activity
+                ?: return JSONObject().put("ok", false).put("error", "activity_unavailable").toString()
+            activity.runOnUiThread {
+                ActivityCompat.requestPermissions(
+                    activity,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_NOTIFICATION_PERMISSION
+                )
+            }
+            JSONObject().put("ok", true).put("granted", false).put("requested", true).toString()
+        } catch (error: Exception) {
+            JSONObject().put("ok", false).put("error", "notification_permission_request_failed")
+                .put("message", error.message ?: error.javaClass.simpleName).toString()
+        }
+    }
+
     @JavascriptInterface
     fun startVpnBlock(): String {
         return try {
