@@ -29,6 +29,10 @@ class BootReceiver : BroadcastReceiver() {
                 BgPolicyStore.appendLog(appContext, "boot_skip_empty_blacklist")
                 return
             }
+            if (NovaVpnService.isManuallyStopped(appContext)) {
+                BgPolicyStore.appendLog(appContext, "boot_skip_manual_stop")
+                return
+            }
             if (VpnService.prepare(appContext) != null) {
                 BgPolicyStore.appendLog(appContext, "boot_vpn_consent_required")
                 return
