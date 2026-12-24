@@ -91,6 +91,8 @@ class JsBridge(private val context: Context) {
                 pendingVpnConsent = consentIntent
                 return JSONObject().put("ok", false).put("needsConsent", true).toString()
             }
+            // Explicit user action clears a previously persisted manual stop.
+            NovaVpnService.clearManualStop(context)
             NovaVpnService.start(context)
             JSONObject().put("ok", true).put("requested", true).toString()
         } catch (error: Exception) {
