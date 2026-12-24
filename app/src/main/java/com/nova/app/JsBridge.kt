@@ -7,10 +7,12 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.BatteryManager
 import android.webkit.JavascriptInterface
 import androidx.core.app.ActivityCompat
 import com.nova.app.plugins.*
 import com.nova.app.data.BgPolicyStore
+import com.nova.app.data.GuardPolicyEvaluator
 import com.nova.app.services.NovaVpnService
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,8 +85,23 @@ class JsBridge(private val context: Context) {
             if (!policy.optBoolean("enabled", false)) {
                 return JSONObject().put("ok", false).put("error", "policy_disabled").toString()
             }
-            if ((policy.optJSONArray("blacklist")?.length() ?: 0) == 0) {
-                return JSONObject().put("ok", false).put("error", "empty_blacklist").toString()
+            val battery = try {
+                val manager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            } catch (_: Exception) { -1 }
+            val plan = GuardPolicyEvaluator.evaluate(
+                policy,
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+                battery,
+                System.currentTimeMillis()
+            )
+            if (plan.mode == GuardPolicyEvaluator.Mode.NONE) {
+                val error = if ((policy.optJSONArray("blacklist")?.length() ?: 0) == 0) {
+                    "empty_blacklist"
+                } else {
+                    "no_active_rule"
+                }
+                return JSONObject().put("ok", false).put("error", error).toString()
             }
             val consentIntent = VpnService.prepare(context)
             if (consentIntent != null) {
