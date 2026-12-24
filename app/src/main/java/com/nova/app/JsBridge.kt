@@ -1,13 +1,18 @@
 package com.nova.app
 
 import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
 import android.webkit.JavascriptInterface
 import com.nova.app.plugins.*
 import com.nova.app.data.BgPolicyStore
+import com.nova.app.services.NovaVpnService
 import org.json.JSONArray
 import org.json.JSONObject
 
 class JsBridge(private val context: Context) {
+    private var pendingVpnConsent: Intent? = null
     private fun result(block: () -> JSONObject): String = try {
         block().toString()
     } catch (e: Exception) {
@@ -29,13 +34,68 @@ class JsBridge(private val context: Context) {
         JSONObject().put("ok", false).put("supported", false)
             .put("message", "Android does not allow ordinary apps to clear another app's cache.")
             .put("packageName", packageName).toString()
-    @JavascriptInterface fun startVpnBlock(): String =
-        JSONObject().put("ok", false).put("supported", false)
-            .put("message", "Traffic blocking VPN is not implemented. No traffic is being blocked.").toString()
-    @JavascriptInterface fun stopVpnBlock(): String =
-        JSONObject().put("ok", true).put("active", false).toString()
-    @JavascriptInterface fun isVpnActive(): String =
-        JSONObject().put("ok", true).put("active", false).toString()
+    @JavascriptInterface
+    fun startVpnBlock(): String {
+        return try {
+            val policy = JSONObject(BgPolicyStore.getPolicyJson(context))
+            if (!policy.optBoolean("enabled", false)) {
+                return JSONObject().put("ok", false).put("error", "policy_disabled").toString()
+            }
+            if ((policy.optJSONArray("blacklist")?.length() ?: 0) == 0) {
+                return JSONObject().put("ok", false).put("error", "empty_blacklist").toString()
+            }
+            val consentIntent = VpnService.prepare(context)
+            if (consentIntent != null) {
+                pendingVpnConsent = consentIntent
+                return JSONObject().put("ok", false).put("needsConsent", true).toString()
+            }
+            NovaVpnService.start(context)
+            JSONObject().put("ok", true).put("requested", true).toString()
+        } catch (error: Exception) {
+            val restricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                error is android.app.ForegroundServiceStartNotAllowedException
+            JSONObject()
+                .put("ok", false)
+                .put("error", if (restricted) "background_restricted" else "vpn_start_request_failed")
+                .put("message", error.message ?: error.javaClass.simpleName)
+                .toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun stopVpnBlock(): String {
+        return try {
+            NovaVpnService.stop(context)
+            JSONObject().put("ok", true).put("requested", true).toString()
+        } catch (error: Exception) {
+            JSONObject().put("ok", false).put("error", "vpn_stop_request_failed").toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun isVpnActive(): String =
+        JSONObject().put("ok", true).put("active", NovaVpnService.isRunning).toString()
+
+    /** Launches the system VPN-consent screen; retry startVpnBlock after approval. */
+    @JavascriptInterface
+    fun requestVpnConsent(): String {
+        return try {
+            val consentIntent = pendingVpnConsent ?: VpnService.prepare(context)
+            if (consentIntent == null) {
+                return JSONObject().put("ok", true).put("message", "consent_already_granted").toString()
+            }
+            pendingVpnConsent = consentIntent
+            val launchIntent = Intent(consentIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            JSONObject().put("ok", true).put("message", "consent_dialog_requested").toString()
+        } catch (error: Exception) {
+            JSONObject()
+                .put("ok", false)
+                .put("error", "vpn_consent_request_failed")
+                .put("message", error.message ?: error.javaClass.simpleName)
+                .toString()
+        }
+    }
 
     @JavascriptInterface fun getPolicy(): String = result {
         JSONObject()
