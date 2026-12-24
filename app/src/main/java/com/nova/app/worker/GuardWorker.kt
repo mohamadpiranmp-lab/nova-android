@@ -3,101 +3,128 @@ package com.nova.app.worker
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import android.os.BatteryManager
+import android.os.Build
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.nova.app.data.BgPolicyStore
+import com.nova.app.services.NovaVpnService
 import org.json.JSONObject
 import java.util.Calendar
 
 /**
- * Periodic policy evaluator.
- *
- * This worker only evaluates and records policy state. NOVA does not yet
- * implement a VpnService, so no other app's traffic is blocked or modified.
+ * Periodically reconciles the opt-in VPN with the stored blacklist.
+ * Sleep, battery and strict-mode conditions are evaluated/logged only; they
+ * are not represented as enforced restrictions in this version.
  */
-class GuardWorker(
-    appContext: Context,
-    params: WorkerParameters
-) : Worker(appContext, params) {
+class GuardWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
 
     override fun doWork(): Result {
+        val context = applicationContext
         return try {
-            evaluateAndLog(applicationContext)
+            reconcileVpn(context)
             Result.success()
         } catch (error: Exception) {
             try {
                 BgPolicyStore.appendLog(
-                    applicationContext,
-                    "guard_error",
-                    JSONObject()
-                        .put("message", error.message ?: error.javaClass.simpleName)
+                    context,
+                    "guard_worker_error",
+                    JSONObject().put("message", error.message ?: error.javaClass.simpleName)
                 )
-            } catch (_: Exception) {
-                // Preserve WorkManager's retry behavior even if logging fails.
-            }
+            } catch (_: Exception) {}
             Result.retry()
         }
     }
 
-    private fun evaluateAndLog(context: Context) {
+    private fun reconcileVpn(context: Context) {
         val policy = JSONObject(BgPolicyStore.getPolicyJson(context))
+        val enabled = policy.optBoolean("enabled", false)
+        val blacklistSize = policy.optJSONArray("blacklist")?.length() ?: 0
 
-        if (!policy.optBoolean("enabled", false)) {
-            BgPolicyStore.appendLog(
-                context,
-                "guard",
-                JSONObject().put("enabled", false).put("status", "disabled")
-            )
+        if (!enabled) {
+            if (NovaVpnService.isRunning) {
+                NovaVpnService.stop(context)
+                BgPolicyStore.appendLog(context, "guard_vpn_stop_requested_policy_disabled")
+            } else {
+                BgPolicyStore.appendLog(context, "guard_policy_disabled")
+            }
             return
         }
 
+        if (blacklistSize == 0) {
+            if (NovaVpnService.isRunning) {
+                NovaVpnService.stop(context)
+                BgPolicyStore.appendLog(context, "guard_vpn_stop_requested_empty_blacklist")
+            } else {
+                BgPolicyStore.appendLog(context, "guard_empty_blacklist")
+            }
+            return
+        }
+
+        if (VpnService.prepare(context) != null) {
+            BgPolicyStore.appendLog(context, "guard_vpn_needs_user_consent")
+            return
+        }
+
+        if (!NovaVpnService.isRunning) {
+            try {
+                NovaVpnService.start(context)
+                BgPolicyStore.appendLog(
+                    context,
+                    "guard_vpn_start_requested",
+                    JSONObject().put("blacklistCount", blacklistSize)
+                )
+            } catch (error: Exception) {
+                val restricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    error is android.app.ForegroundServiceStartNotAllowedException
+                BgPolicyStore.appendLog(
+                    context,
+                    if (restricted) "guard_vpn_start_background_restricted" else "guard_vpn_start_failed",
+                    JSONObject().put("message", error.message ?: error.javaClass.simpleName)
+                )
+            }
+        } else {
+            BgPolicyStore.appendLog(
+                context,
+                "guard_vpn_running",
+                JSONObject().put("blacklistCount", blacklistSize)
+            )
+        }
+
+        // These conditions are telemetry only in this version.
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val sleepStart = policy.optInt("sleepStart", 0)
         val sleepEnd = policy.optInt("sleepEnd", 0)
+        val inSleepWindow = isInSleepRange(hour, sleepStart, sleepEnd)
+        val battery = readBatteryLevel(context)
         val batteryMin = policy.optInt("batteryMin", 20)
-        val strictUntil = policy.optLong("strictUntil", 0L)
+        val lowBattery = battery >= 0 && battery < batteryMin
+        val strictActive = policy.optLong("strictUntil", 0L) > System.currentTimeMillis()
 
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val inSleepHours = isInSleepRange(hour, sleepStart, sleepEnd)
-
-        val batteryLevel = readBatteryLevel(context)
-        // -1 means Android could not provide a level; do not treat it as low.
-        val lowBattery = batteryLevel >= 0 && batteryLevel < batteryMin
-
-        val strictActive = strictUntil > System.currentTimeMillis()
-        val conditionsMet = inSleepHours || lowBattery || strictActive
-
-        val details = JSONObject()
-            .put("enabled", true)
-            .put("hour", hour)
-            .put("sleepStart", sleepStart)
-            .put("sleepEnd", sleepEnd)
-            .put("inSleepHours", inSleepHours)
-            .put("batteryLevel", batteryLevel)
-            .put("batteryMin", batteryMin)
-            .put("lowBattery", lowBattery)
-            .put("strictActive", strictActive)
-            .put("conditionsMet", conditionsMet)
-            .put("networkTransport", readTransport(context))
-            .put("enforcement", "evaluation_only_vpn_not_implemented")
-
-        BgPolicyStore.appendLog(context, "guard", details)
+        BgPolicyStore.appendLog(
+            context,
+            "guard_conditions_evaluated",
+            JSONObject()
+                .put("inSleepWindow", inSleepWindow)
+                .put("batteryLevel", battery)
+                .put("lowBattery", lowBattery)
+                .put("strictActive", strictActive)
+                .put("networkTransport", readTransport(context))
+                .put("enforcement", "telemetry_only")
+        )
     }
 
-    /** The interval is [start, end); equal values mean the sleep window is off. */
     private fun isInSleepRange(hour: Int, start: Int, end: Int): Boolean {
         if (start == end) return false
-        return if (start < end) hour in start until end
-        else hour >= start || hour < end
+        return if (start < end) hour in start until end else hour >= start || hour < end
     }
 
     private fun readBatteryLevel(context: Context): Int {
         return try {
             val manager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
             manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        } catch (_: Exception) {
-            -1
-        }
+        } catch (_: Exception) { -1 }
     }
 
     private fun readTransport(context: Context): String {
@@ -112,8 +139,6 @@ class GuardWorker(
                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
                 else -> "other"
             }
-        } catch (_: Exception) {
-            "unknown"
-        }
+        } catch (_: Exception) { "unknown" }
     }
 }
