@@ -33,6 +33,8 @@ class NovaVpnService : VpnService() {
         private const val CHANNEL_ID = "nova_vpn_guard"
         private const val ACTION_START = "com.nova.app.action.VPN_START"
         private const val ACTION_STOP = "com.nova.app.action.VPN_STOP"
+        private const val RUNTIME_PREFS = "nova_vpn_runtime"
+        private const val KEY_MANUAL_STOP = "manual_stop"
 
         @Volatile
         var isRunning: Boolean = false
@@ -44,7 +46,20 @@ class NovaVpnService : VpnService() {
             else context.startService(intent)
         }
 
+        fun clearManualStop(context: Context) {
+            context.applicationContext.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_MANUAL_STOP, false).apply()
+        }
+
+        fun isManuallyStopped(context: Context): Boolean =
+            context.applicationContext.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_MANUAL_STOP, false)
+
         fun stop(context: Context) {
+            // Persist an explicit user/worker stop so periodic work and boot
+            // restoration do not silently turn the VPN back on.
+            context.applicationContext.getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_MANUAL_STOP, true).apply()
             // stopService is allowed from background contexts; starting a new
             // service merely to deliver a stop command can be rejected on O+.
             context.stopService(Intent(context, NovaVpnService::class.java))
@@ -62,13 +77,22 @@ class NovaVpnService : VpnService() {
                 stopVpn()
                 return START_NOT_STICKY
             }
-            ACTION_START, null -> {
+            ACTION_START -> {
+                startVpn()
+                return if (isRunning) START_STICKY else START_NOT_STICKY
+            }
+            null -> {
+                if (isManuallyStopped(this)) {
+                    log("vpn_system_restart_skipped_manual_stop")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val policy = JSONObject(BgPolicyStore.getPolicyJson(this))
                 if (policy.optBoolean("enabled", false) &&
                     (policy.optJSONArray("blacklist")?.length() ?: 0) > 0
                 ) {
                     startVpn()
-                    return START_STICKY
+                    return if (isRunning) START_STICKY else START_NOT_STICKY
                 }
                 log("vpn_start_skipped_policy_disabled_or_empty")
                 stopSelf(startId)
