@@ -3,7 +3,7 @@
 This repository contains the independent Kotlin/Android wrapper for the NOVA web app.
 
 ## Build and verification
-APK builds are manual only from the Actions tab. Source commits run compile/manifest verification workflows; they do not produce an APK. The verification workflows use Gradle 8.7 and Java 17.
+APK builds are manual only from the Actions tab. Source commits run Kotlin compilation, manifest merge, and Robolectric unit/integration verification workflows; they do not produce or publish an APK. The verification workflows use Gradle 8.7 and Java 17.
 
 ## Configure the NOVA web app URL
 The app loads the HTTPS URL supplied through the Gradle project property `NOVA_START_URL`.
